@@ -3,6 +3,12 @@ import type KNNTrainer from '../utils/KNNTrainer';
 import type SVMTrainer from '../utils/SVMTrainer';
 
 import type {OceanObject} from './OceanObject';
+import {
+  isSavedScene,
+  writeSaved,
+  type ActivityProgress,
+  type TrainingExample,
+} from './progress';
 
 /**
  * Runtime fish object stored in pond/recall arrays.  Implemented as
@@ -43,6 +49,10 @@ export interface State {
   canvas: HTMLCanvasElement | null;
   ctx: CanvasRenderingContext2D | null;
   trainer: Trainer | null;
+  progressKey?: string;
+  activitySeed: number | null;
+  trainingRound: number;
+  trainingExamples: TrainingExample[];
   trainingIndex: number;
   isRunning: boolean;
   isPaused: boolean;
@@ -122,6 +132,9 @@ const initialState: State = {
   canvas: null,
   ctx: null,
   trainer: null,
+  activitySeed: null,
+  trainingRound: -1,
+  trainingExamples: [],
   trainingIndex: 0,
   isRunning: false,
   isPaused: false,
@@ -204,7 +217,32 @@ function setStateInternal(
   newState: State,
   options: {skipCallback?: boolean} | null = null,
 ): State {
+  const previous = state;
   state = newState;
+
+  if (
+    state.progressKey &&
+    state.activitySeed !== null &&
+    isSavedScene(state.currentMode) &&
+    (previous.progressKey !== state.progressKey ||
+      previous.currentMode !== state.currentMode ||
+      previous.trainingRound !== state.trainingRound ||
+      previous.trainingExamples !== state.trainingExamples ||
+      previous.guideDismissals !== state.guideDismissals ||
+      previous.showRecallFish !== state.showRecallFish)
+  ) {
+    writeSaved(state.progressKey, {
+      seed: state.activitySeed,
+      round: state.trainingRound,
+      index: state.trainingIndex,
+      scene: state.currentMode,
+      word: state.word,
+      question: state.trainingQuestion,
+      examples: state.trainingExamples,
+      guideDismissals: state.guideDismissals,
+      showRecallFish: state.showRecallFish,
+    } satisfies ActivityProgress);
+  }
 
   if (setStateCallback && !(options && options.skipCallback)) {
     setStateCallback();

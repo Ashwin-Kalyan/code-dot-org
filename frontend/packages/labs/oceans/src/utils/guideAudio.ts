@@ -8,7 +8,7 @@
  */
 const clipUrls = import.meta.glob('../assets/guide-audio/*/*.{mp3,m4a}', {
   eager: true,
-  query: '?url',
+  query: '?inline',
   import: 'default',
 }) as Record<string, string>;
 

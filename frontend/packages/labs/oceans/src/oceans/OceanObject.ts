@@ -71,6 +71,11 @@ let evaluationCanvas: HTMLCanvasElement;
 let intermediateCtx: CanvasRenderingContext2D | null;
 let mobilenet: mobilenetModule.MobileNet | undefined;
 let mobilenetLoad: Promise<void> | undefined;
+let embeddedModel: tf.io.IOHandler | undefined;
+
+export function useEmbeddedModel(model: tf.io.IOHandler): void {
+  embeddedModel = model;
+}
 
 /** Metadata attached to each image loaded via loadImage. */
 interface ImageLoadData {
@@ -135,7 +140,7 @@ export const initMobilenet = (): Promise<void> => {
   }
 
   mobilenetLoad = mobilenetModule
-    .load({version: 1, modelUrl: modelUrl})
+    .load({version: 1, modelUrl: embeddedModel ?? modelUrl})
     .then(res => {
       mobilenet = res;
     })
@@ -224,7 +229,8 @@ export class OceanObject {
   }
 
   /** Randomize this object's visual properties. Must be overridden in subclasses. */
-  randomize(): void {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  randomize(_random?: () => number): void {
     throw 'Not yet implemented!';
   }
 
@@ -381,18 +387,18 @@ export class FishOceanObject extends OceanObject {
   }
 
   /** Randomize all fish component selections and compute the knnData vector. */
-  randomize(): void {
+  randomize(random = Math.random): void {
     if (!this.body) {
       const bodies = Object.values(this.componentOptions.bodies);
-      this.body = bodies[Math.floor(Math.random() * bodies.length)];
+      this.body = bodies[Math.floor(random() * bodies.length)];
     }
     if (!this.eye) {
       const eyes = Object.values(this.componentOptions.eyes);
-      this.eye = eyes[Math.floor(Math.random() * eyes.length)];
+      this.eye = eyes[Math.floor(random() * eyes.length)];
     }
     if (!this.mouth) {
       const mouths = Object.values(this.componentOptions.mouths);
-      this.mouth = mouths[Math.floor(Math.random() * mouths.length)];
+      this.mouth = mouths[Math.floor(random() * mouths.length)];
     }
     if (!this.pectoralFinFront) {
       const pectoralFinsFront = Object.values(
@@ -402,22 +408,21 @@ export class FishOceanObject extends OceanObject {
         this.componentOptions.pectoralFinsBack,
       );
 
-      const finIdx = Math.floor(Math.random() * pectoralFinsFront.length);
+      const finIdx = Math.floor(random() * pectoralFinsFront.length);
       this.pectoralFinFront = pectoralFinsFront[finIdx];
       this.pectoralFinBack = pectoralFinsBack[finIdx];
     }
     if (!this.dorsalFin) {
       const dorsalFins = Object.values(this.componentOptions.dorsalFins);
-      this.dorsalFin =
-        dorsalFins[Math.floor(Math.random() * dorsalFins.length)];
+      this.dorsalFin = dorsalFins[Math.floor(random() * dorsalFins.length)];
     }
     if (!this.tail) {
       const tails = Object.values(this.componentOptions.tails);
-      this.tail = tails[Math.floor(Math.random() * tails.length)];
+      this.tail = tails[Math.floor(random() * tails.length)];
     }
     if (!this.scales) {
       const scales = Object.values(this.componentOptions.scales);
-      this.scales = scales[Math.floor(Math.random() * scales.length)];
+      this.scales = scales[Math.floor(random() * scales.length)];
     }
     if (!this.colorPalette) {
       const colors = Object.values(this.componentOptions.colors) as Array<{
@@ -425,7 +430,7 @@ export class FishOceanObject extends OceanObject {
         knnData: number[];
         fieldInfos: FieldInfo[];
       }>;
-      this.colorPalette = generateColorPalette(colors);
+      this.colorPalette = generateColorPalette(colors, null, random);
     }
 
     type PartWithData = {knnData: number[]; fieldInfos: FieldInfo[]};
@@ -630,11 +635,14 @@ export class TrashOceanObject extends OceanObject {
   /** Screen-reader description from the theme, when it has one. */
   altText?: string;
 
+  private rotation?: number;
+
   /** Pick a random trash image for this object. */
-  randomize(): void {
-    const idx = Math.floor(Math.random() * trashImages.length);
+  randomize(random?: () => number): void {
+    const idx = Math.floor((random ?? Math.random)() * trashImages.length);
     this.image = trashImages[idx];
     this.altText = this.image ? themeAltText(this.image) : undefined;
+    this.rotation = random && random() * 2 * Math.PI;
   }
 
   /**
@@ -650,7 +658,7 @@ export class TrashOceanObject extends OceanObject {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     if (!themeImageList('noItems')) {
-      ctx.rotate(Math.random() * 2 * Math.PI);
+      ctx.rotate(this.rotation ?? Math.random() * 2 * Math.PI);
     }
     const xpos = (-1 * this.image.width) / 2;
     const ypos = (-1 * this.image.height) / 2;
@@ -673,8 +681,8 @@ export class SeaCreatureOceanObject extends OceanObject {
   altText?: string;
 
   /** Pick a random sea-creature image for this object. */
-  randomize(): void {
-    const idx = Math.floor(Math.random() * seaCreatureImages.length);
+  randomize(random = Math.random): void {
+    const idx = Math.floor(random() * seaCreatureImages.length);
     this.image = seaCreatureImages[idx];
     this.altText = this.image ? themeAltText(this.image) : undefined;
   }
@@ -709,8 +717,8 @@ export class ThemedYesOceanObject extends OceanObject {
   altText?: string;
 
   /** Pick a random image from the theme's "yes" set. */
-  randomize(): void {
-    const idx = Math.floor(Math.random() * yesItemImages.length);
+  randomize(random = Math.random): void {
+    const idx = Math.floor(random() * yesItemImages.length);
     this.image = yesItemImages[idx];
     this.altText = this.image ? themeAltText(this.image) : undefined;
   }

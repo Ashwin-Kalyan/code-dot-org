@@ -23,6 +23,7 @@
   },
   "scripts": {
     "build": "vite build",
+    "build:offline": "vite build --mode offline",
     "clean": "rimraf dist",
     "dev": "vite",
     "lint": "eslint .",

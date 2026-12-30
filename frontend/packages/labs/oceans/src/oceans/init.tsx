@@ -30,6 +30,7 @@ export interface InitAllOptions {
   /** BCP-47 language of the strings in `i18n` (used to speak guides). */
   locale?: string;
   themeId?: string;
+  progressKey?: string;
 }
 
 /**

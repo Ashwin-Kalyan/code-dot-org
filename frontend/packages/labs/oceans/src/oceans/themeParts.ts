@@ -173,12 +173,16 @@ let tintCanvas: HTMLCanvasElement | null = null;
 
 let itemCanvas: HTMLCanvasElement | null = null;
 
-const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
+const pick = <T>(list: T[], random: () => number): T =>
+  list[Math.floor(random() * list.length)];
 
 /** Pick an option, favouring options with a higher weight. */
-const pickWeighted = (options: PreparedPartOption[]): PreparedPartOption => {
+const pickWeighted = (
+  options: PreparedPartOption[],
+  random: () => number,
+): PreparedPartOption => {
   const total = options.reduce((sum, o) => sum + o.weight, 0);
-  let r = Math.random() * total;
+  let r = random() * total;
   for (const option of options) {
     r -= option.weight;
     if (r < 0) {
@@ -237,19 +241,22 @@ export class ThemedPartsOceanObject extends OceanObject {
    *
    * @param index - Position in the theme's colour list.
    */
-  setPrimaryColor(index: number): void {
+  setPrimaryColor(index: number, random = Math.random): void {
     const {colors} = this.parts;
     if (colors.length === 0) {
       this.palette = null;
       return;
     }
     const primary = colors[index % colors.length];
-    const secondary = pick(colors.filter(c => c !== primary));
+    const secondary = pick(
+      colors.filter(c => c !== primary),
+      random,
+    );
     this.palette = {primary, secondary};
   }
 
   /** Pick any parts and colours not chosen yet, then build knnData. */
-  randomize(): void {
+  randomize(random = Math.random): void {
     if (!this.choices) {
       const chosen: string[] = [];
       this.choices = this.parts.slots.map(({options}) => {
@@ -259,14 +266,15 @@ export class ThemedPartsOceanObject extends OceanObject {
             (o.onlyWith.length === 0 ||
               o.onlyWith.some(key => chosen.includes(key))),
         );
-        const option = pickWeighted(allowed.length ? allowed : options);
+        const option = pickWeighted(allowed.length ? allowed : options, random);
         chosen.push(option.key);
         return option;
       });
     }
     if (this.palette === undefined) {
       this.setPrimaryColor(
-        Math.floor(Math.random() * this.parts.colors.length),
+        Math.floor(random() * this.parts.colors.length),
+        random,
       );
     }
     const colors = this.palette

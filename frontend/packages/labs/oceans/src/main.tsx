@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
 import {initializeCore} from '@code-dot-org/core';
@@ -6,13 +6,13 @@ import {localizationPlugin} from '@code-dot-org/core/plugins/localization';
 
 import OceansLab from './App';
 import {AppMode, type AppModeValue} from './oceans/constants';
+import {readSaved, writeSaved} from './oceans/progress';
+import {isFreezeActive} from './oceans/testHooks';
 import {themeRegistry} from './themes/registry';
 // Frame sizing (proportional font-size + 16:9 width clamp).  The studio host
 // opts into this same file; the dev harness must too, or it renders at a flat
 // 16 px base and diverges from the curriculum path.
 import './oceans/styles/oceansLab.css';
-
-initializeCore({plugins: [localizationPlugin]});
 
 /** All playable modes in sequence, used by the mode picker and onContinue handler. */
 const APP_MODES: {id: AppModeValue; label: string}[] = [
@@ -23,10 +23,20 @@ const APP_MODES: {id: AppModeValue; label: string}[] = [
   {id: AppMode.CreaturesVTrashDemo, label: 'Creatures Demo'},
 ];
 
-/** Read initial mode from ?mode= URL param, fallback to FishVTrash. */
-function getInitialMode(): AppModeValue {
+const selectionKey = 'oceans-demo:v1:selection';
+
+function getInitialSelection() {
   const params = new URLSearchParams(window.location.search);
-  return (params.get('mode') as AppModeValue) || AppMode.FishVTrash;
+  const saved = isFreezeActive()
+    ? undefined
+    : readSaved<{appMode: AppModeValue; themeId: string}>(selectionKey);
+  const mode = params.get('mode') ?? saved?.appMode;
+  const theme = params.get('theme') ?? saved?.themeId;
+  return {
+    appMode:
+      APP_MODES.find(entry => entry.id === mode)?.id ?? AppMode.FishVTrash,
+    themeId: themeRegistry.find(entry => entry.id === theme)?.id ?? 'oceans',
+  };
 }
 
 /**
@@ -44,14 +54,33 @@ function getInitialMode(): AppModeValue {
  * dimensions or box-model of the embedded lab.
  */
 function DemoShell() {
-  const [appMode, setAppMode] = useState<AppModeValue>(getInitialMode);
-  const [themeId, setThemeId] = useState(new URLSearchParams(window.location.search).get('theme') || 'oceans');
+  const [{appMode, themeId}, setSelection] = useState(getInitialSelection);
   const [endNotice, setEndNotice] = useState<string | null>(null);
   const params = new URLSearchParams(window.location.search);
+  const progressKey = isFreezeActive()
+    ? undefined
+    : `oceans-demo:v1:${themeId}:${appMode}`;
+
+  useEffect(() => {
+    if (progressKey) {
+      writeSaved(selectionKey, {appMode, themeId});
+    }
+  }, [progressKey, appMode, themeId]);
+
+  function selectActivity(mode: AppModeValue, theme: string) {
+    const selection = {appMode: mode, themeId: theme};
+    setSelection(selection);
+    if (window.location.protocol !== 'file:') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', mode);
+      url.searchParams.set('theme', theme);
+      window.history.replaceState(null, '', url);
+    }
+  }
 
   function selectMode(mode: AppModeValue) {
     setEndNotice(null);
-    setAppMode(mode);
+    selectActivity(mode, themeId);
   }
 
   /** Advance to next mode in APP_MODES sequence when the user completes one. */
@@ -105,8 +134,15 @@ function DemoShell() {
         ))}
         <label>
           Theme{' '}
-          <select value={themeId} onChange={event => setThemeId(event.target.value)}>
-            {themeRegistry.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
+          <select
+            value={themeId}
+            onChange={event => selectActivity(appMode, event.target.value)}
+          >
+            {themeRegistry.map(theme => (
+              <option key={theme.id} value={theme.id}>
+                {theme.name}
+              </option>
+            ))}
           </select>
         </label>
         {endNotice && (
@@ -124,6 +160,7 @@ function DemoShell() {
           <OceansLab
             appMode={appMode}
             themeId={themeId}
+            progressKey={progressKey}
             guides={params.get('guides') ?? undefined}
             textToSpeechLocale={params.get('tts') ?? undefined}
             onContinue={handleContinue}
@@ -134,4 +171,7 @@ function DemoShell() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<DemoShell />);
+export function mountOceans(): void {
+  initializeCore({plugins: [localizationPlugin]});
+  createRoot(document.getElementById('root')!).render(<DemoShell />);
+}

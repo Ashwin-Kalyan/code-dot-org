@@ -1,6 +1,7 @@
 import {generateOcean} from '../../utils/generateOcean';
 import {AppMode, Modes} from '../constants';
 import {$time, finishLoading, reportPageView} from '../helpers';
+import {activityRandom} from '../progress';
 import type {State} from '../state';
 import {getState, setState} from '../state';
 
@@ -9,15 +10,16 @@ import {getState, setState} from '../state';
  *
  * @returns Promise resolving when training and fish generation are complete.
  */
-export const init = (): Promise<void> => {
+export const init = (restorePond = false): Promise<void> => {
   const state = getState();
 
   // Conditionally display a loading spinner during initialization, as
   // state.trainer.train() can block the main thread for multiple seconds.
-  const setLoadingSpinner = [
-    AppMode.FishShort as string,
-    AppMode.FishLong as string,
-  ].includes(state.appMode!);
+  const setLoadingSpinner =
+    !restorePond &&
+    [AppMode.FishShort as string, AppMode.FishLong as string].includes(
+      state.appMode!,
+    );
   let startTime: number | undefined;
   let trainingDelayTime: number;
   if (setLoadingSpinner) {
@@ -39,26 +41,35 @@ export const init = (): Promise<void> => {
     // Manually send a GA event for Modes.Predicting.
     reportPageView('predicting');
 
-    const trainer = getState().trainer as unknown as {
-      train: () => void;
-    };
+    const {trainer} = state;
+    if (!trainer || trainer !== getState().trainer) {
+      return;
+    }
     trainer.train();
 
-    let oceanData: ReturnType<typeof generateOcean> =
-      getState().fishData.slice();
-    if (getState().appMode === AppMode.CreaturesVTrashDemo) {
-      oceanData = ([] as ReturnType<typeof generateOcean>).concat(
-        generateOcean(4, 0, true, true, false),
-        generateOcean(3, 4, false, false, true),
-      );
-    } else if (getState().appMode === AppMode.FishLong) {
-      oceanData = generateOcean(500);
-    } else {
-      oceanData = generateOcean(100);
-    }
+    const random = activityRandom(state.activitySeed, state.trainingRound, -1);
+    const oceanData =
+      state.appMode === AppMode.CreaturesVTrashDemo
+        ? generateOcean(4, 0, true, true, false, random).concat(
+            generateOcean(3, 4, false, false, true, random),
+          )
+        : generateOcean(
+            state.appMode === AppMode.FishLong ? 500 : 100,
+            0,
+            true,
+            undefined,
+            undefined,
+            random,
+          );
 
-    if (setLoadingSpinner) {
-      finishLoading(startTime!, () => onLoadComplete(oceanData));
+    if (restorePond) {
+      setState({fishData: oceanData});
+    } else if (setLoadingSpinner) {
+      finishLoading(startTime!, () => {
+        if (trainer === getState().trainer) {
+          onLoadComplete(oceanData);
+        }
+      });
     } else {
       onLoadComplete(oceanData);
     }
