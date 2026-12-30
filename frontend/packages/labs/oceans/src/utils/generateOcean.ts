@@ -5,11 +5,26 @@ import {
   FishOceanObject,
   OceanObject,
   SeaCreatureOceanObject,
+  ThemedYesOceanObject,
   TrashOceanObject,
+  themeHasYesImages,
 } from '../oceans/OceanObject';
 import {getState} from '../oceans/state';
+import {activeThemeParts, ThemedPartsOceanObject} from '../oceans/themeParts';
 
 import {fishData} from './fishData';
+
+export function shuffleWith<T>(items: T[], random?: () => number): T[] {
+  if (!random) {
+    return _.shuffle(items);
+  }
+  const shuffled = [...items];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled;
+}
 
 /**
  * Generate a set of OceanObjects of size numFish.
@@ -32,15 +47,30 @@ export const generateOcean = (
   loadFish = true,
   loadTrashImages?: boolean,
   loadCreatureImages?: boolean,
+  random?: () => number,
 ): OceanObject[] => {
   const state = getState();
-  let ocean: OceanObject[] = [];
+  const ocean: OceanObject[] = [];
+  const shuffle = <T>(items: T[]) => shuffleWith(items, random);
   const possibleObjects: Array<
     new (id: number, ...args: unknown[]) => OceanObject
   > = [];
-  if (loadFish) {
+  const themeParts = activeThemeParts();
+  if (loadFish && themeParts) {
+    // Fish Short / Long in a theme with parts: items built from theme parts.
     possibleObjects.push(
-      FishOceanObject as unknown as new (
+      ThemedPartsOceanObject as unknown as new (
+        id: number,
+        ...args: unknown[]
+      ) => OceanObject,
+    );
+  } else if (loadFish) {
+    // A theme with its own "yes" images (e.g. birds) uses those instead of
+    // fish assembled from parts.
+    possibleObjects.push(
+      (themeHasYesImages()
+        ? ThemedYesOceanObject
+        : FishOceanObject) as unknown as new (
         id: number,
         ...args: unknown[]
       ) => OceanObject,
@@ -76,18 +106,23 @@ export const generateOcean = (
     >,
     getState().appMode,
   );
-  let bodies = _.shuffle(Object.values(possibleFishComponents.bodies));
-  let eyes = _.shuffle(Object.values(possibleFishComponents.eyes));
-  let mouths = _.shuffle(Object.values(possibleFishComponents.mouths));
-  let colors = _.shuffle(
-    Object.values(possibleFishComponents.colors),
-  ) as Array<{rgb: number[]; knnData: number[]; fieldInfos: unknown[]}>;
+  let bodies = shuffle(Object.values(possibleFishComponents.bodies));
+  let eyes = shuffle(Object.values(possibleFishComponents.eyes));
+  let mouths = shuffle(Object.values(possibleFishComponents.mouths));
+  let colors = shuffle(Object.values(possibleFishComponents.colors)) as Array<{
+    rgb: number[];
+    knnData: number[];
+    fieldInfos: unknown[];
+  }>;
 
   for (let i = idStart; i < numFish + idStart; ++i) {
     const object = new possibleObjects[i % possibleObjects.length](
       i,
-      possibleFishComponents,
+      themeParts ?? possibleFishComponents,
     );
+    if (object instanceof ThemedPartsOceanObject) {
+      object.setPrimaryColor(i, random);
+    }
     if (object instanceof FishOceanObject) {
       // For each of these components, use the next variation on the list.
       // Reshuffle the list if we've reached the end to avoid any regularity.
@@ -95,27 +130,26 @@ export const generateOcean = (
       object.eye = eyes[i % eyes.length];
       object.mouth = mouths[i % mouths.length];
       const bodyIdx = i % colors.length;
-      object.colorPalette = generateColorPalette(colors, bodyIdx);
+      object.colorPalette = generateColorPalette(colors, bodyIdx, random);
     }
 
     if (i % bodies.length === bodies.length - 1) {
-      bodies = _.shuffle(bodies);
+      bodies = shuffle(bodies);
     }
     if (i % eyes.length === eyes.length - 1) {
-      eyes = _.shuffle(eyes);
+      eyes = shuffle(eyes);
     }
     if (i % mouths.length === mouths.length - 1) {
-      mouths = _.shuffle(mouths);
+      mouths = shuffle(mouths);
     }
     if (i % colors.length === colors.length - 1) {
-      colors = _.shuffle(colors);
+      colors = shuffle(colors);
     }
 
-    object.randomize();
+    object.randomize(random);
     ocean.push(object);
   }
-  ocean = _.shuffle(ocean);
-  return ocean;
+  return shuffle(ocean);
 };
 
 /**

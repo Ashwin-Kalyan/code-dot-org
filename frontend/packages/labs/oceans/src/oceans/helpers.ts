@@ -7,7 +7,7 @@ import waterBackground from '@/assets/images/water-background.png';
 import {FishBodyPart} from '../utils/fishData';
 
 import constants, {Modes} from './constants';
-import {type State, setState} from './state';
+import {type State, getState, setState} from './state';
 
 /** Returns `Date.now()` or a compatible polyfill. */
 export const $time: () => number =
@@ -30,9 +30,9 @@ export const backgroundPathForMode = (mode: number): string | null => {
     mode === Modes.Pond ||
     mode === Modes.Predicting
   ) {
-    img = waterBackground;
+    img = getState().theme?.images?.background || waterBackground;
   } else if (mode === Modes.Training) {
-    img = labBackground;
+    img = getState().theme?.images?.classroom || labBackground;
   }
   return img ?? null;
 };
@@ -199,19 +199,20 @@ export const getAppMode = (state: State): [string | null, string | null] => {
 export const generateColorPalette = (
   colors: Array<{rgb: number[]; knnData: number[]; fieldInfos: unknown[]}>,
   bodyIndex: number | null = null,
+  random = Math.random,
 ): {
   bodyRgb: number[];
   finRgb: number[];
   knnData: number[];
   fieldInfos: unknown[];
 } => {
-  const resolvedBodyIndex = bodyIndex ?? randomInt(0, colors.length - 1);
+  const resolvedBodyIndex = bodyIndex ?? Math.floor(random() * colors.length);
 
   const bodyColor = colors[resolvedBodyIndex];
   const remainingColors = colors.filter(
     (_, index) => index !== resolvedBodyIndex,
   );
-  const finIndex = randomInt(0, remainingColors.length - 1);
+  const finIndex = Math.floor(random() * remainingColors.length);
 
   return {
     bodyRgb: bodyColor.rgb,
@@ -265,6 +266,7 @@ const resetTraining = (state: State): void => {
   setState({
     yesCount: 0,
     noCount: 0,
+    trainingExamples: [],
   });
 };
 

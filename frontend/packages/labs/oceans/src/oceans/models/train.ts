@@ -1,39 +1,42 @@
+import type {Tensor} from '@tensorflow/tfjs';
+
 import {generateOcean} from '../../utils/generateOcean';
 import KNNTrainer from '../../utils/KNNTrainer';
 import SVMTrainer from '../../utils/SVMTrainer';
 import {ClassType, AppMode} from '../constants';
 import I18n from '../i18n';
+import type {OceanObject} from '../OceanObject';
+import {activityRandom, type ActivityProgress} from '../progress';
 import {setState, getState} from '../state';
 
-/** Initialize the training model: set up the trainer and seed the fish pool. */
+const batchSize = 100;
+
+function getTrainer(): KNNTrainer | SVMTrainer {
+  const {trainer, appMode} = getState();
+  if (trainer) {
+    return trainer;
+  }
+  if (appMode === AppMode.FishShort || appMode === AppMode.FishLong) {
+    return new SVMTrainer(fish => (fish as OceanObject).getKnnData()!);
+  }
+  return new KNNTrainer(fish => (fish as OceanObject).getTensor() as Tensor);
+}
+
+function generateBatch(round: number, start = 0) {
+  return generateOcean(
+    batchSize,
+    start,
+    true,
+    undefined,
+    undefined,
+    activityRandom(getState().activitySeed, round, start),
+  );
+}
+
 const init = (): void => {
   const state = getState();
-
-  let trainer = state.trainer as KNNTrainer | SVMTrainer | null;
-  if (!trainer) {
-    if (
-      [AppMode.FishShort as string, AppMode.FishLong as string].includes(
-        state.appMode!,
-      )
-    ) {
-      trainer = new SVMTrainer(((fish: unknown) =>
-        (fish as {getKnnData: () => number[]}).getKnnData()) as (
-        input: unknown,
-      ) => number[]);
-    } else {
-      trainer = new KNNTrainer(
-        (oceanObj: unknown) =>
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (oceanObj as {getTensor: () => unknown}).getTensor() as any,
-      );
-    }
-  }
-
   if (state.appMode === AppMode.FishVTrash) {
-    setState({
-      word: I18n.t('fish'),
-      trainingQuestion: I18n.t('isThisAFish'),
-    });
+    setState({word: I18n.t('fish'), trainingQuestion: I18n.t('isThisAFish')});
   }
   if (state.appMode === AppMode.CreaturesVTrash) {
     setState({
@@ -42,58 +45,81 @@ const init = (): void => {
     });
   }
 
+  const trainingRound = state.trainingRound + 1;
   setState({
-    fishData: generateOcean(100),
+    fishData: generateBatch(trainingRound),
+    trainingRound,
     trainingIndex: 0,
-    trainer,
+    trainer: getTrainer(),
     isRunning: true,
   });
 };
 
-/**
- * Record whether the user liked or disliked the current fish and advance the queue.
- *
- * @param doesLike - True if the user classified the fish as liked.
- * @returns True if the classification was recorded; false if animation is in progress.
- */
+function restore(saved: ActivityProgress): void {
+  const trainer = getTrainer();
+  const batches = new Map<string, OceanObject[]>();
+  const getBatch = (round: number, start: number) => {
+    const key = `${round}/${start}`;
+    let batch = batches.get(key);
+    if (!batch) {
+      batch = generateBatch(round, start);
+      batches.set(key, batch);
+    }
+    return batch;
+  };
+
+  let yesCount = 0;
+  for (const {round, index, label} of saved.examples) {
+    const start = index - (index % batchSize);
+    trainer.addTrainingExample(getBatch(round, start)[index - start], label);
+    if (label === ClassType.Like) {
+      yesCount++;
+    }
+  }
+
+  const fishData: OceanObject[] = [];
+  for (let start = 0; start <= saved.index; start += batchSize) {
+    fishData.push(...getBatch(saved.round, start));
+  }
+  setState({
+    trainer,
+    fishData,
+    yesCount,
+    noCount: saved.examples.length - yesCount,
+  });
+}
+
 const onClassifyFish = (doesLike: boolean): boolean => {
   const state = getState();
-
-  // No-op if animation is currently in progress.
   if (state.isRunning) {
     return false;
   }
 
-  const classId = doesLike ? ClassType.Like : ClassType.Dislike;
-  (
-    state.trainer as unknown as {
-      addTrainingExample: (fish: unknown, classId: number) => void;
-    }
-  ).addTrainingExample(state.fishData[state.trainingIndex], classId);
+  const label = doesLike ? ClassType.Like : ClassType.Dislike;
+  state.trainer!.addTrainingExample(state.fishData[state.trainingIndex], label);
 
   let fishData = [...state.fishData];
   if (state.trainingIndex > state.fishData.length - 5) {
-    fishData = fishData.concat(generateOcean(100, fishData.length));
-  }
-
-  if (doesLike) {
-    const newValue = getState().yesCount + 1;
-    setState({yesCount: newValue});
-  } else {
-    const newValue = getState().noCount + 1;
-    setState({noCount: newValue});
+    fishData = fishData.concat(
+      generateBatch(state.trainingRound, fishData.length),
+    );
   }
 
   setState({
+    yesCount: state.yesCount + Number(doesLike),
+    noCount: state.noCount + Number(!doesLike),
     trainingIndex: state.trainingIndex + 1,
+    trainingExamples:
+      state.activitySeed === null
+        ? state.trainingExamples
+        : [
+            ...state.trainingExamples,
+            {round: state.trainingRound, index: state.trainingIndex, label},
+          ],
     fishData,
     isRunning: true,
   });
-
   return true;
 };
 
-export default {
-  init,
-  onClassifyFish,
-};
+export default {init, onClassifyFish, restore};

@@ -1,8 +1,14 @@
+import type {ResolvedOceansTheme} from '../themes/types';
 import type KNNTrainer from '../utils/KNNTrainer';
 import type SVMTrainer from '../utils/SVMTrainer';
 
-import type {GuideEntry} from './models/guideTypes';
 import type {OceanObject} from './OceanObject';
+import {
+  isSavedScene,
+  writeSaved,
+  type ActivityProgress,
+  type TrainingExample,
+} from './progress';
 
 /**
  * Runtime fish object stored in pond/recall arrays.  Implemented as
@@ -32,6 +38,7 @@ export interface PondFishBound {
 /** Top-level application state object, threaded through all lab subsystems. */
 export interface State {
   appMode: string | null;
+  theme: ResolvedOceansTheme | null;
   currentMode: number | null;
   fishData: PondFish[];
   pondFish: PondFish[];
@@ -42,6 +49,10 @@ export interface State {
   canvas: HTMLCanvasElement | null;
   ctx: CanvasRenderingContext2D | null;
   trainer: Trainer | null;
+  progressKey?: string;
+  activitySeed: number | null;
+  trainingRound: number;
+  trainingExamples: TrainingExample[];
   trainingIndex: number;
   isRunning: boolean;
   isPaused: boolean;
@@ -79,10 +90,12 @@ export interface State {
   guideTypingTimer: ReturnType<typeof setTimeout> | undefined;
   showConfirmationDialog: boolean;
   confirmationDialogOnYes: (() => void) | null;
+  /** Overrides the speech language when set (the `?tts=` URL parameter). */
   textToSpeechLocale: string | undefined;
-  hasTextToSpeechStartedByClick: boolean;
-  /** Stores the guide object for which TTS has been started (or undefined). */
-  textToSpeechCurrentGuide: GuideEntry | null | undefined;
+  /** Whether guide narration is enabled. */
+  textToSpeechEnabled: boolean;
+  /** BCP-47 language of the text the lab shows; guides are spoken in it. */
+  locale: string;
   /** Optional guide sequence key (e.g. 'K5') selecting which guide set to show. */
   guides: string | undefined;
   /** Word fish slots per lane index; null means the slot is unfilled. */
@@ -108,6 +121,7 @@ let setStateCallback: (() => void) | null = null;
 
 const initialState: State = {
   appMode: null,
+  theme: null,
   currentMode: null,
   fishData: [],
   pondFish: [],
@@ -118,6 +132,9 @@ const initialState: State = {
   canvas: null,
   ctx: null,
   trainer: null,
+  activitySeed: null,
+  trainingRound: -1,
+  trainingExamples: [],
   trainingIndex: 0,
   isRunning: false,
   isPaused: false,
@@ -150,8 +167,8 @@ const initialState: State = {
   showConfirmationDialog: false,
   confirmationDialogOnYes: null,
   textToSpeechLocale: undefined,
-  hasTextToSpeechStartedByClick: false,
-  textToSpeechCurrentGuide: undefined,
+  textToSpeechEnabled: true,
+  locale: 'en',
   guides: undefined,
   wordFish: null,
   fishCount: 0,
@@ -200,7 +217,32 @@ function setStateInternal(
   newState: State,
   options: {skipCallback?: boolean} | null = null,
 ): State {
+  const previous = state;
   state = newState;
+
+  if (
+    state.progressKey &&
+    state.activitySeed !== null &&
+    isSavedScene(state.currentMode) &&
+    (previous.progressKey !== state.progressKey ||
+      previous.currentMode !== state.currentMode ||
+      previous.trainingRound !== state.trainingRound ||
+      previous.trainingExamples !== state.trainingExamples ||
+      previous.guideDismissals !== state.guideDismissals ||
+      previous.showRecallFish !== state.showRecallFish)
+  ) {
+    writeSaved(state.progressKey, {
+      seed: state.activitySeed,
+      round: state.trainingRound,
+      index: state.trainingIndex,
+      scene: state.currentMode,
+      word: state.word,
+      question: state.trainingQuestion,
+      examples: state.trainingExamples,
+      guideDismissals: state.guideDismissals,
+      showRecallFish: state.showRecallFish,
+    } satisfies ActivityProgress);
+  }
 
   if (setStateCallback && !(options && options.skipCallback)) {
     setStateCallback();
