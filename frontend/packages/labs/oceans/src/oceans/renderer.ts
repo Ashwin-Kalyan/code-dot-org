@@ -19,6 +19,7 @@ import questionIcon from '@/assets/images/question-icon.png';
 import redPredictionFrame from '@/assets/images/red-prediction-frame.png';
 
 import {fishData} from '../utils/fishData';
+import {loadImage} from '../utils/loadImage';
 
 import CanvasCache from './canvasCache';
 import constants, {AppMode, Modes, ClassType} from './constants';
@@ -36,15 +37,22 @@ import {
   loadAllFishPartImages,
   loadAllSeaCreatureImages,
   loadAllTrashImages,
+  loadAllYesItemImages,
   initMobilenet,
   FishOceanObject,
   OceanObject,
   SeaCreatureOceanObject,
+  ThemedYesOceanObject,
 } from './OceanObject';
 import {getState, setState} from './state';
 import type {State} from './state';
 import colors from './styles/colors';
 import {isFreezeActive} from './testHooks';
+import {
+  activeThemeParts,
+  loadThemePartImages,
+  ThemedPartsOceanObject,
+} from './themeParts';
 
 /** Previous render state, used to detect mode changes. */
 let prevState: Partial<State> = {};
@@ -96,10 +104,22 @@ export const initRenderer = (): Promise<void[]> => {
   canvasCache = new CanvasCache();
   const promises: Promise<void>[] = [];
   promises.push(loadAllFishPartImages());
+  promises.push(loadThemePartImages());
   if (getState().loadTrashImages) {
     promises.push(loadAllTrashImages());
     promises.push(loadAllSeaCreatureImages());
+    promises.push(loadAllYesItemImages());
     promises.push(initMobilenet());
+  }
+  promises.push(loadAllBotImages());
+  promises.push(loadAllPredictionImages());
+  const trainingBackground = backgroundPathForMode(Modes.Training);
+  const predictionBackground = backgroundPathForMode(Modes.Predicting);
+  if (trainingBackground) {
+    promises.push(loadImage(trainingBackground).then(() => undefined));
+  }
+  if (predictionBackground) {
+    promises.push(loadImage(predictionBackground).then(() => undefined));
   }
   return Promise.all(promises);
 };
@@ -259,17 +279,6 @@ export const drawBackground = (state: State): void => {
  * @param imgPath - URL of the image to load.
  * @returns Promise resolving to the loaded HTMLImageElement.
  */
-const loadImage = (imgPath: string): Promise<HTMLImageElement> => {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.addEventListener('load', () => resolve(img));
-    img.addEventListener('error', () => {
-      reject(new Error(`Failed to load image at #{imgPath}`));
-    });
-    img.src = imgPath;
-  });
-};
-
 /** Reload all bot and scanner images into the botImages cache. */
 const loadAllBotImages = async (): Promise<void> => {
   botImages = {};
@@ -476,7 +485,10 @@ const drawMovingFish = (state: State): void => {
             state.isRunning &&
             state.appMode === AppMode.CreaturesVTrashDemo
           ) {
-            if (fish instanceof FishOceanObject) {
+            if (
+              fish instanceof FishOceanObject ||
+              fish instanceof ThemedYesOceanObject
+            ) {
               result.predictedClassId = 0;
             } else if (fish instanceof SeaCreatureOceanObject) {
               result.predictedClassId = 1;
@@ -695,7 +707,12 @@ const drawWordFishImages = (): void => {
         fish.xy!.x > constants.canvasWidth + constants.fishCanvasWidth ||
         fish.xy!.x < -constants.fishCanvasWidth)
     ) {
-      const newFish = new FishOceanObject(fishCount, possibleFishComponents);
+      const themeParts = activeThemeParts();
+      const newFish = (
+        themeParts
+          ? new ThemedPartsOceanObject(fishCount, themeParts)
+          : new FishOceanObject(fishCount, possibleFishComponents)
+      ) as FishOceanObject;
       fishCount++;
       newFish.randomize();
       const y = lane * constants.fishCanvasHeight * fishScale;

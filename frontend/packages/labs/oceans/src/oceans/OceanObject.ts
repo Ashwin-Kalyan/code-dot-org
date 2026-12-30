@@ -3,6 +3,7 @@ import * as mobilenetModule from '@tensorflow-models/mobilenet';
 
 import {fishData, FishBodyPart, type FieldInfo} from '../utils/fishData';
 import {trashImagePaths, seaCreatureImagePaths} from '../utils/imagePaths';
+import {loadImage} from '../utils/loadImage';
 
 import constants from './constants';
 import {
@@ -10,6 +11,7 @@ import {
   colorForFishPart,
   generateColorPalette,
 } from './helpers';
+import {getState} from './state';
 
 // Both model.json and group1-shard1of1.bin are emitted to assets/models/ by
 // the emitModelAssets Vite plugin (vite.config.ts). At runtime import.meta.url
@@ -25,12 +27,55 @@ const trashImages: HTMLImageElement[] = [];
 /** Loaded sea-creature images, ordered by index from seaCreatureImagePaths. */
 const seaCreatureImages: HTMLImageElement[] = [];
 
+/** Loaded theme "yes" item images (e.g. birds), when the theme supplies them. */
+const yesItemImages: HTMLImageElement[] = [];
+
+/** Theme image lists, or null when the theme keeps the Oceans set. */
+const themeImageList = (
+  set: 'yesItems' | 'noItems' | 'belongsItems',
+): string[] | null => {
+  const list = getState().theme?.images?.[set];
+  return list && list.length ? list : null;
+};
+
+/** True when the active theme replaces generated fish with its own images. */
+export const themeHasYesImages = (): boolean => !!themeImageList('yesItems');
+
+/** Source path each loaded set image came from (for alt text lookup). */
+const imageSources = new WeakMap<HTMLImageElement, string>();
+
+/** Screen-reader description the theme gives an image, if any. */
+const themeAltText = (image: HTMLImageElement): string | undefined => {
+  const src = imageSources.get(image);
+  return src ? getState().theme?.altText?.[src] : undefined;
+};
+
+/**
+ * Load `paths` into `target`, replacing whatever an earlier theme loaded.
+ * Each entry keeps its source URL so alt text can be looked up later.
+ */
+const loadImageSet = (
+  paths: string[],
+  target: HTMLImageElement[],
+): Promise<void> =>
+  Promise.all(paths.map(src => loadImage(src))).then(images => {
+    images.forEach((image, idx) => imageSources.set(image, paths[idx]));
+    target.length = 0;
+    target.push(...images);
+  });
+
 // Used to tint the fish components
 let intermediateCanvas: HTMLCanvasElement;
 // Used to draw the object in order to evaluate it when using mobilenet
 let evaluationCanvas: HTMLCanvasElement;
 let intermediateCtx: CanvasRenderingContext2D | null;
 let mobilenet: mobilenetModule.MobileNet | undefined;
+let mobilenetLoad: Promise<void> | undefined;
+let embeddedModel: tf.io.IOHandler | undefined;
+
+export function useEmbeddedModel(model: tf.io.IOHandler): void {
+  embeddedModel = model;
+}
 
 /** Metadata attached to each image loaded via loadImage. */
 interface ImageLoadData {
@@ -46,17 +91,8 @@ interface ImageLoadResult {
   data: ImageLoadData;
 }
 
-// Load a single image.
-const loadImage = (data: ImageLoadData): Promise<ImageLoadResult> => {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.addEventListener('load', () => resolve({img, data}));
-    img.addEventListener('error', () => {
-      reject(new Error(`failed to load image at ${data.src}`));
-    });
-    img.src = data.src;
-  });
-};
+const loadImageData = (data: ImageLoadData): Promise<ImageLoadResult> =>
+  loadImage(data.src).then(img => ({img, data}));
 
 /** Load all fish part images and store them in the fishPartImages registry. */
 export const loadAllFishPartImages = (): Promise<void> => {
@@ -83,7 +119,7 @@ export const loadAllFishPartImages = (): Promise<void> => {
         fishPartImagesToLoad.push(partData);
       });
     });
-  return Promise.all(fishPartImagesToLoad.map(loadImage)).then(results => {
+  return Promise.all(fishPartImagesToLoad.map(loadImageData)).then(results => {
     results.forEach(result => {
       if (fishPartImages[result.data.partIndex!] === undefined) {
         fishPartImages[result.data.partIndex!] = {};
@@ -96,33 +132,40 @@ export const loadAllFishPartImages = (): Promise<void> => {
 
 /** Initialize the mobilenet model used for logit generation. */
 export const initMobilenet = (): Promise<void> => {
-  return mobilenetModule.load({version: 1, modelUrl: modelUrl}).then(res => {
-    mobilenet = res;
-  });
+  if (mobilenet) {
+    return Promise.resolve();
+  }
+  if (mobilenetLoad) {
+    return mobilenetLoad;
+  }
+
+  mobilenetLoad = mobilenetModule
+    .load({version: 1, modelUrl: embeddedModel ?? modelUrl})
+    .then(res => {
+      mobilenet = res;
+    })
+    .catch(error => {
+      mobilenet = undefined;
+      console.warn('MobileNet unavailable; using local fish features.', error);
+    });
+  return mobilenetLoad;
 };
 
 /** Load all trash asset images and store them in the trashImages registry. */
-export const loadAllTrashImages = (): Promise<void> => {
-  const loadImagePromises = trashImagePaths.map((src, idx) => {
-    return loadImage({src, idx});
-  });
-  return Promise.all(loadImagePromises).then(results => {
-    results.forEach(result => {
-      trashImages[result.data.idx!] = result.img;
-    });
-  });
-};
+export const loadAllTrashImages = (): Promise<void> =>
+  loadImageSet(themeImageList('noItems') ?? trashImagePaths, trashImages);
 
 /** Load all sea-creature asset images and store them in the seaCreatureImages registry. */
-export const loadAllSeaCreatureImages = (): Promise<void> => {
-  const loadImagePromises = seaCreatureImagePaths.map((src, idx) => {
-    return loadImage({src, idx});
-  });
-  return Promise.all(loadImagePromises).then(results => {
-    results.forEach(result => {
-      seaCreatureImages[result.data.idx!] = result.img;
-    });
-  });
+export const loadAllSeaCreatureImages = (): Promise<void> =>
+  loadImageSet(
+    themeImageList('belongsItems') ?? seaCreatureImagePaths,
+    seaCreatureImages,
+  );
+
+/** Load the theme's "yes" item images; a no-op for themes that use fish. */
+export const loadAllYesItemImages = (): Promise<void> => {
+  const paths = themeImageList('yesItems');
+  return paths ? loadImageSet(paths, yesItemImages) : Promise.resolve();
 };
 
 /**
@@ -186,7 +229,8 @@ export class OceanObject {
   }
 
   /** Randomize this object's visual properties. Must be overridden in subclasses. */
-  randomize(): void {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  randomize(_random?: () => number): void {
     throw 'Not yet implemented!';
   }
 
@@ -343,18 +387,18 @@ export class FishOceanObject extends OceanObject {
   }
 
   /** Randomize all fish component selections and compute the knnData vector. */
-  randomize(): void {
+  randomize(random = Math.random): void {
     if (!this.body) {
       const bodies = Object.values(this.componentOptions.bodies);
-      this.body = bodies[Math.floor(Math.random() * bodies.length)];
+      this.body = bodies[Math.floor(random() * bodies.length)];
     }
     if (!this.eye) {
       const eyes = Object.values(this.componentOptions.eyes);
-      this.eye = eyes[Math.floor(Math.random() * eyes.length)];
+      this.eye = eyes[Math.floor(random() * eyes.length)];
     }
     if (!this.mouth) {
       const mouths = Object.values(this.componentOptions.mouths);
-      this.mouth = mouths[Math.floor(Math.random() * mouths.length)];
+      this.mouth = mouths[Math.floor(random() * mouths.length)];
     }
     if (!this.pectoralFinFront) {
       const pectoralFinsFront = Object.values(
@@ -364,22 +408,21 @@ export class FishOceanObject extends OceanObject {
         this.componentOptions.pectoralFinsBack,
       );
 
-      const finIdx = Math.floor(Math.random() * pectoralFinsFront.length);
+      const finIdx = Math.floor(random() * pectoralFinsFront.length);
       this.pectoralFinFront = pectoralFinsFront[finIdx];
       this.pectoralFinBack = pectoralFinsBack[finIdx];
     }
     if (!this.dorsalFin) {
       const dorsalFins = Object.values(this.componentOptions.dorsalFins);
-      this.dorsalFin =
-        dorsalFins[Math.floor(Math.random() * dorsalFins.length)];
+      this.dorsalFin = dorsalFins[Math.floor(random() * dorsalFins.length)];
     }
     if (!this.tail) {
       const tails = Object.values(this.componentOptions.tails);
-      this.tail = tails[Math.floor(Math.random() * tails.length)];
+      this.tail = tails[Math.floor(random() * tails.length)];
     }
     if (!this.scales) {
       const scales = Object.values(this.componentOptions.scales);
-      this.scales = scales[Math.floor(Math.random() * scales.length)];
+      this.scales = scales[Math.floor(random() * scales.length)];
     }
     if (!this.colorPalette) {
       const colors = Object.values(this.componentOptions.colors) as Array<{
@@ -387,7 +430,7 @@ export class FishOceanObject extends OceanObject {
         knnData: number[];
         fieldInfos: FieldInfo[];
       }>;
-      this.colorPalette = generateColorPalette(colors);
+      this.colorPalette = generateColorPalette(colors, null, random);
     }
 
     type PartWithData = {knnData: number[]; fieldInfos: FieldInfo[]};
@@ -589,14 +632,23 @@ export class TrashOceanObject extends OceanObject {
   /** Currently selected trash image. */
   image!: HTMLImageElement;
 
+  /** Screen-reader description from the theme, when it has one. */
+  altText?: string;
+
+  private rotation?: number;
+
   /** Pick a random trash image for this object. */
-  randomize(): void {
-    const idx = Math.floor(Math.random() * trashImages.length);
+  randomize(random?: () => number): void {
+    const idx = Math.floor((random ?? Math.random)() * trashImages.length);
     this.image = trashImages[idx];
+    this.altText = this.image ? themeAltText(this.image) : undefined;
+    this.rotation = random && random() * 2 * Math.PI;
   }
 
   /**
-   * Draw the trash image (rotated randomly) onto the canvas.
+   * Draw the trash image onto the canvas. Oceans trash floats at a random
+   * angle; a theme's own "no" items (plants, packaging) stay upright, so the
+   * A.I. can't tell "yes" from "no" by orientation alone.
    *
    * @param canvas - Target canvas element.
    * @param generateLogits - When true, kick off async mobilenet inference.
@@ -605,7 +657,9 @@ export class TrashOceanObject extends OceanObject {
     const ctx = canvas.getContext('2d')!;
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(Math.random() * 2 * Math.PI);
+    if (!themeImageList('noItems')) {
+      ctx.rotate(this.rotation ?? Math.random() * 2 * Math.PI);
+    }
     const xpos = (-1 * this.image.width) / 2;
     const ypos = (-1 * this.image.height) / 2;
     ctx.drawImage(this.image, xpos, ypos);
@@ -623,14 +677,54 @@ export class SeaCreatureOceanObject extends OceanObject {
   /** Currently selected sea-creature image. */
   image!: HTMLImageElement;
 
+  /** Screen-reader description from the theme, when it has one. */
+  altText?: string;
+
   /** Pick a random sea-creature image for this object. */
-  randomize(): void {
-    const idx = Math.floor(Math.random() * seaCreatureImages.length);
+  randomize(random = Math.random): void {
+    const idx = Math.floor(random() * seaCreatureImages.length);
     this.image = seaCreatureImages[idx];
+    this.altText = this.image ? themeAltText(this.image) : undefined;
   }
 
   /**
    * Draw the sea-creature image centred on the canvas.
+   *
+   * @param canvas - Target canvas element.
+   * @param generateLogits - When true, kick off async mobilenet inference.
+   */
+  drawToCanvas(canvas: HTMLCanvasElement, generateLogits = true): void {
+    const ctx = canvas.getContext('2d')!;
+    const xpos = canvas.width / 2 - this.image.width / 2;
+    const ypos = canvas.height / 2 - this.image.height / 2;
+    ctx.drawImage(this.image, xpos, ypos);
+    if (generateLogits) {
+      this.generateLogitsAsync(canvas);
+    }
+  }
+}
+
+/**
+ * A theme's own "yes" item (e.g. a bird in AI for Forests), drawn from a whole
+ * image instead of being assembled from fish parts. The classifier sees it the
+ * same way it sees trash and sea creatures: as an image run through mobilenet.
+ */
+export class ThemedYesOceanObject extends OceanObject {
+  /** Currently selected image. */
+  image!: HTMLImageElement;
+
+  /** Screen-reader description from the theme, when it has one. */
+  altText?: string;
+
+  /** Pick a random image from the theme's "yes" set. */
+  randomize(random = Math.random): void {
+    const idx = Math.floor(random() * yesItemImages.length);
+    this.image = yesItemImages[idx];
+    this.altText = this.image ? themeAltText(this.image) : undefined;
+  }
+
+  /**
+   * Draw the image centred on the canvas.
    *
    * @param canvas - Target canvas element.
    * @param generateLogits - When true, kick off async mobilenet inference.

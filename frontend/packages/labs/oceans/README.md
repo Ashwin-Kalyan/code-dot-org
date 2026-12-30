@@ -152,6 +152,17 @@ yarn turbo run dev --filter=@code-dot-org/oceans-lab
 
 The standalone Vite dev server opens at [http://localhost:5173](http://localhost:5173) with live-reloading on file changes and a mode picker for all 5 app modes.
 
+### Open the lab on an offline device
+
+From `frontend/`, build the single-file version after installing the workspace dependencies:
+
+```
+yarn turbo run build --filter=@code-dot-org/core
+yarn workspace @code-dot-org/oceans-lab build:offline
+```
+
+Open `packages/labs/oceans/dist/offline/ai-for-oceans.html` directly in a browser. The file includes the game, artwork, audio, and model and can be copied to a device that has never loaded the lab. Open the same file from the same location in the same browser profile to resume saved progress.
+
 ### Integration with the rest of the monorepo
 
 `apps/` (webpack) and `frontend/apps/studio` (Vite) consume this package via `"@code-dot-org/oceans-lab": "workspace:*"`. Local edits are picked up by the next consumer build — no link/symlink step needed.

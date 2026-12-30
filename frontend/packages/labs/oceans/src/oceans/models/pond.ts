@@ -1,6 +1,8 @@
 import _ from 'lodash';
 
-import constants, {ClassType, AppMode} from '../constants';
+import {shuffleWith} from '../../utils/generateOcean';
+import constants, {ClassType, AppMode, Modes} from '../constants';
+import {activityRandom} from '../progress';
 import {setState, getState} from '../state';
 import type {PondFish, State} from '../state';
 
@@ -23,6 +25,10 @@ type ModelPondFish = PondFish;
 export const init = async (): Promise<void> => {
   const state = getState();
   const fishWithPredictions = await predictAllFish(state);
+  const current = getState();
+  if (current.trainer !== state.trainer || current.currentMode !== Modes.Pond) {
+    return;
+  }
   const fishByClassType = _.groupBy(
     fishWithPredictions,
     fish => (fish.getResult() as PondPredictionResult).predictedClassId,
@@ -35,8 +41,9 @@ export const init = async (): Promise<void> => {
     0,
     constants.maxPondFish,
   );
-  arrangeFish(pondFish);
-  arrangeFish(recallFish);
+  const random = activityRandom(state.activitySeed, state.trainingRound, -2);
+  arrangeFish(pondFish, random);
+  arrangeFish(recallFish, random);
   setState({pondFish, recallFish});
   if (
     state.appMode === AppMode.FishShort ||
@@ -69,22 +76,13 @@ export const init = async (): Promise<void> => {
 const predictAllFish = (
   state: ReturnType<typeof getState>,
 ): Promise<ModelPondFish[]> => {
-  return new Promise(resolve => {
-    const trainer = state.trainer as unknown as {
-      predict: (fish: unknown) => Promise<unknown>;
-    };
-    const fishWithConfidence: ModelPondFish[] = [];
-    (state.fishData as ModelPondFish[]).map((fish, index) => {
-      trainer.predict(fish).then(res => {
-        fish.setResult(res);
-        fishWithConfidence.push(fish);
-
-        if (index === state.fishData.length - 1) {
-          resolve(fishWithConfidence);
-        }
-      });
-    });
-  });
+  const {trainer, fishData} = state;
+  return Promise.all(
+    fishData.map(async fish => {
+      fish.setResult(await trainer!.predict(fish));
+      return fish;
+    }),
+  );
 };
 
 /**
@@ -92,8 +90,11 @@ const predictAllFish = (
  *
  * @param fishes - Array of fish objects with setXY methods.
  */
-export const arrangeFish = (fishes: ModelPondFish[]): void => {
-  const fishPositions = formatArrangement();
+export const arrangeFish = (
+  fishes: ModelPondFish[],
+  random?: () => number,
+): void => {
+  const fishPositions = formatArrangement(random);
 
   fishes.forEach(fish => {
     const pos = fishPositions.shift();
@@ -149,7 +150,7 @@ const arrangement: (number | null)[][] = [
  *
  * @returns Array of [colIdx, rowIdx] pairs, lowest priority number first.
  */
-const formatArrangement = (): [number, number][] => {
+const formatArrangement = (random?: () => number): [number, number][] => {
   const intermediateArr: [number, number][][] = [];
   arrangement.forEach((row, rowIdx) => {
     row.forEach((col, colIdx) => {
@@ -167,7 +168,7 @@ const formatArrangement = (): [number, number][] => {
 
   let formattedArrangement: [number, number][] = [];
   intermediateArr.forEach(a => {
-    formattedArrangement = formattedArrangement.concat(_.shuffle(a));
+    formattedArrangement = formattedArrangement.concat(shuffleWith(a, random));
   });
 
   return formattedArrangement;
